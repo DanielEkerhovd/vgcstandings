@@ -27,7 +27,8 @@ const MONTH = (iso: string) =>
 /**
  * Replaces the tournament dropdown. Collapsed it's a single line — the event
  * you're looking at. Opened it's the season as a timeline: what's coming next,
- * a marker for today, then everything already played, most recent first.
+ * a marker for today, then everything already played oldest first, ending on
+ * the most recent result right at the bottom.
  *
  * Upcoming events are shown but not selectable: they have no standings yet,
  * and hiding them would lose the thing a timeline is for.
@@ -78,7 +79,7 @@ export default function EventPicker({
       .sort((a, b) => a.start.localeCompare(b.start));
     const dn = hits
       .filter((e) => e.status === "done")
-      .sort((a, b) => b.start.localeCompare(a.start));
+      .sort((a, b) => a.start.localeCompare(b.start));
     return { upcoming: up, done: dn };
   }, [circuit, q, tiers]);
 

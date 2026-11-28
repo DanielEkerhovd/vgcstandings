@@ -6,6 +6,7 @@ import {
   isV2,
   normalize,
   normalizeV2,
+  swissRoundsV2,
   urlsFor,
   type Division,
   type RawPlayer,
@@ -128,6 +129,7 @@ export async function GET(
       // Nothing to scrape for this backend — round/playing come straight out
       // of the same file already fetched for standings.
       const { round, playing } = deriveRoundMeta(rows);
+      const rounds = swissRoundsV2(parsed.tournament);
 
       return Response.json(rows, {
         headers: {
@@ -136,6 +138,7 @@ export async function GET(
           "x-upstream-modified": standingsFile.lastModified,
           "x-round": String(round),
           "x-playing": String(playing),
+          ...(rounds !== null ? { "x-rounds": String(rounds) } : {}),
         },
       });
     }

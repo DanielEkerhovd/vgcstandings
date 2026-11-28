@@ -5,6 +5,7 @@ import {
   listEvents,
   normalize,
   normalizeV2,
+  swissRoundsV2,
   urlsFor,
   type Division,
   type Player,
@@ -115,6 +116,7 @@ export async function eventSnapshot(
       const roster = rosterFile ? (JSON.parse(rosterFile.text) as RawRosterEntryV2[]) : null;
       const allPlayers = normalizeV2(parsed, roster, division);
       const { round, playing } = deriveRoundMeta(allPlayers);
+      const swissRounds = swissRoundsV2(parsed.tournament);
       const standings = rows ? allPlayers.sort((a, b) => a.placing - b.placing) : [];
       if (rows && standings.length === 0) return null;
 
@@ -128,15 +130,13 @@ export async function eventSnapshot(
         dates: event?.dates ?? null,
         players: allPlayers.length,
         round,
-        // standings2 doesn't announce a total rounds count the way the old
-        // header line did — see CLAUDE.md's note on day1/day2/top. Without
-        // it, `finished` below has to stay conservative rather than guess.
-        rounds: null,
+        rounds: swissRounds,
         playing,
-        // Never claim "won" without being sure: this card gets cached by
-        // Facebook/Discord for days (see the file header), so a false
-        // "finished" here is worse than a late-arriving true one.
-        finished: false,
+        // Same crude Swiss-only check v1 uses below (it already can't see
+        // a cut coming either). A false negative just means a late OG card;
+        // a false positive gets cached by Facebook/Discord for days, so this
+        // stays as conservative as the v1 check it mirrors, not more eager.
+        finished: Boolean(swissRounds && round === swissRounds && playing === 0),
         standings,
       };
     }

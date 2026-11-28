@@ -366,6 +366,24 @@ export function deriveRoundMeta(players: Player[]): { round: number; playing: nu
   return { round, playing };
 }
 
+/**
+ * standings2's best-effort total Swiss rounds, for the same slot the old
+ * header line's "Round X/Y" filled. `tournament.day1`/`day2` are the two
+ * Swiss phases a multi-day Championship/International runs before any cut
+ * (a 2-day Regional's "day2" is the same idea, just its own second phase of
+ * Swiss, not the cut itself) — confirmed against two finished events of
+ * different tiers and sizes, both matching their actual observed round
+ * count exactly. Not a documented field, so this is a close total rather
+ * than a guaranteed one; the dots this feeds are still better fed an
+ * approximation than none at all.
+ */
+export function swissRoundsV2(tournament: Record<string, unknown> | undefined): number | null {
+  const day1 = tournament?.day1;
+  if (typeof day1 !== "number") return null;
+  const day2 = tournament?.day2;
+  return day1 + (typeof day2 === "number" ? day2 : 0);
+}
+
 /** Species usage across the field, most-played first. */
 export function usage(players: Player[]) {
   const counts = new Map<string, { id: string; name: string; count: number }>();
