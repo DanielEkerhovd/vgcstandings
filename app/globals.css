@@ -1492,7 +1492,17 @@ button.bnode:focus-visible { border-radius: 12px; }
   margin: 0 -.8rem .6rem; padding: 0 .8rem .55rem;
   border-bottom: 1px solid var(--hair);
 }
-.pkfilter .search { flex: 1 1 100%; }
+.pkfilter .search { flex: 1 1 160px; }
+/* The link off the timeline and onto the plain, crawlable index — parked
+   right against the search box, so browsing everything reads as the other
+   thing you can do with this bar, not a feature bolted on somewhere else. */
+.pkall {
+  flex: none; display: inline-flex; align-items: center; gap: .25rem;
+  font-size: .76rem; font-weight: 700; color: var(--muted); text-decoration: none;
+  white-space: nowrap;
+}
+.pkall:hover { color: var(--ink); }
+.pkall svg { flex: none; opacity: .7; }
 .pktiers { display: flex; flex-wrap: wrap; gap: .3rem; }
 /* Same vocabulary as the badge each row carries, so the control and the thing
    it filters on read as one. Ink rather than gold when on: the selected event
@@ -1573,4 +1583,3 @@ footer.foot a { color: var(--ink); }
 /* The event name is the page's <h1>; the heading itself is only a wrapper so
    the picker button keeps the layout it had. */
 .picker-h1 { margin: 0; font: inherit; display: flex; align-items: center; min-width: 0; }
-.nav a.all-events { margin-left: .35rem; opacity: .75; }

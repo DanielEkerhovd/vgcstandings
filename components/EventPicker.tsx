@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { CircuitEvent, Tier } from "@/lib/events";
 import { fold } from "@/lib/search";
@@ -38,6 +39,10 @@ const MONTH = (iso: string) =>
  * would leave the month headers and the Today line marking nothing. Its state
  * is deliberately not persisted — a tier switched off last week must not still
  * be hiding events on arrival.
+ *
+ * The filter bar's link to `/events` is this component's only way off the
+ * timeline and onto the plain, crawlable index — there's no separate "all
+ * events" entry elsewhere, because that was just this same job done twice.
  */
 export default function EventPicker({
   circuit,
@@ -58,6 +63,7 @@ export default function EventPicker({
    *  same state, and there's no all-lit default to explain. */
   const [tiers, setTiers] = useState<ReadonlySet<Tier>>(() => new Set());
   const wrap = useRef<HTMLDivElement>(null);
+  const scrollerRef = useRef<HTMLDivElement>(null);
   const nowRef = useRef<HTMLDivElement>(null);
 
   const current = circuit.find((e) => e.tid === tid);
@@ -76,9 +82,14 @@ export default function EventPicker({
       (tiers.size === 0 || tiers.has(e.tier)) &&
       (needle === "" || fold(e.label).includes(needle));
     const hits = circuit.filter(keep);
+    // Coming up renders above the Today marker and the panel opens scrolled
+    // to that marker, so the row touching it — the least scrolling from
+    // where you land — should be the soonest event, not the furthest one.
+    // Furthest-out goes at the top of the section, where reaching it costs
+    // the most scrolling.
     const up = hits
       .filter((e) => e.status === "upcoming")
-      .sort((a, b) => a.start.localeCompare(b.start));
+      .sort((a, b) => b.start.localeCompare(a.start));
     const dn = hits
       .filter((e) => e.status === "done")
       .sort((a, b) => b.start.localeCompare(a.start));
@@ -120,10 +131,17 @@ export default function EventPicker({
   // Opens on the current tournament, not the top of the season: the panel's
   // scroller starts under "Coming up", with Today's line as the first thing
   // in view, so the future is a scroll up away rather than the default.
+  // This sets the scroller's own scrollTop rather than calling
+  // scrollIntoView: that walks every scrollable ancestor, including the
+  // page itself, and the panel sits low enough that it was dragging the
+  // whole page down to satisfy a marker already inside the panel's scroll.
   useEffect(() => {
     if (!open) return;
     const id = requestAnimationFrame(() => {
-      nowRef.current?.scrollIntoView({ block: "start" });
+      const scroller = scrollerRef.current;
+      const marker = nowRef.current;
+      if (!scroller || !marker) return;
+      scroller.scrollTop += marker.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
     });
     return () => cancelAnimationFrame(id);
   }, [open]);
@@ -204,6 +222,19 @@ export default function EventPicker({
               value={q}
               onChange={(e) => setQ(e.target.value)}
             />
+            <Link href="/events" className="pkall" onClick={() => setOpen(false)}>
+              All events
+              <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true">
+                <path
+                  d="M9 6l6 6-6 6"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </Link>
             {present.length > 1 && (
               <div className="pktiers">
                 {present.map((t) => (
@@ -229,7 +260,7 @@ export default function EventPicker({
           {upcoming.length + done.length === 0 ? (
             <div className="pkempty">No events match.</div>
           ) : (
-            <div className="tlscroll">
+            <div className="tlscroll" ref={scrollerRef}>
               <div className="tl">
                 {upcoming.length > 0 && (
                   <>

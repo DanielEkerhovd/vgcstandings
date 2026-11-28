@@ -128,18 +128,61 @@ const toEvent = (r: UpcomingRow): CircuitEvent => ({
   status: "upcoming",
 });
 
+const RK9_URL = "https://rk9.gg/events/pokemon";
+const RK9_TTL_MS = 21_600_000; // the schedule moves a few times a season
+
+/**
+ * RK9's schedule page runs well past Next's 2 MB data-cache ceiling — the
+ * same wall lib/upstream.ts works around for pokedata — so `next:
+ * { revalidate }` was silently never actually caching this, and every call
+ * refetched the full page. That page also took ~7s end to end against a 4s
+ * timeout, so it aborted on nearly every try and fell back to the checked-in
+ * snapshot — which is why that snapshot was the thing actually being shown.
+ * Hold one copy in memory instead, with a timeout long enough to let the
+ * fetch land, and share it across concurrent callers.
+ */
+let rk9Cache: { html: string; fetchedAt: number } | null = null;
+let rk9Inflight: Promise<string> | null = null;
+
+async function fetchRk9Html(): Promise<string> {
+  if (rk9Cache && Date.now() - rk9Cache.fetchedAt < RK9_TTL_MS) return rk9Cache.html;
+  if (rk9Inflight) return rk9Inflight;
+
+  const job = (async () => {
+    try {
+      const res = await fetch(RK9_URL, {
+        headers: { "user-agent": UA },
+        cache: "no-store",
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!res.ok) throw new Error(String(res.status));
+      const html = await res.text();
+      rk9Cache = { html, fetchedAt: Date.now() };
+      return html;
+    } catch (err) {
+      if (rk9Cache) return rk9Cache.html;
+      throw err;
+    } finally {
+      rk9Inflight = null;
+    }
+  })();
+
+  rk9Inflight = job;
+  return job;
+}
+
 export async function listUpcoming(): Promise<CircuitEvent[]> {
+  const today = new Date().toISOString().slice(0, 10);
+  // The checked-in snapshot is a point-in-time fallback for when RK9 can't be
+  // reached at all — it's never regenerated on its own, so a date that was
+  // upcoming when it was captured can read as "coming up" for months after
+  // it's actually been played. Hold it to the same cutoff as the live rows.
+  const fallback = () => FALLBACK.map(toEvent).filter((e) => e.start >= today);
+
   try {
-    const res = await fetch("https://rk9.gg/events/pokemon", {
-      headers: { "user-agent": UA },
-      next: { revalidate: 21600 }, // the schedule moves a few times a season
-      signal: AbortSignal.timeout(4000),
-    });
-    if (!res.ok) throw new Error(String(res.status));
-    const html = await res.text();
+    const html = await fetchRk9Html();
 
     const rows: CircuitEvent[] = [];
-    const today = new Date().toISOString().slice(0, 10);
 
     // Each event is one <tr>: dates, logos, name, location, format links.
     for (const tr of html.split(/<tr[^>]*>/i).slice(1)) {
@@ -168,8 +211,8 @@ export async function listUpcoming(): Promise<CircuitEvent[]> {
       });
     }
 
-    return rows.length ? rows.sort((a, b) => a.start.localeCompare(b.start)) : FALLBACK.map(toEvent);
+    return rows.length ? rows.sort((a, b) => a.start.localeCompare(b.start)) : fallback();
   } catch {
-    return FALLBACK.map(toEvent);
+    return fallback();
   }
 }

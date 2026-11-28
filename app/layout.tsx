@@ -58,7 +58,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
       <head>
         {/* A stored theme choice has to land before the first paint, or a
             reader who picked light on a dark machine gets a dark page for the

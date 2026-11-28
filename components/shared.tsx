@@ -1425,9 +1425,6 @@ export function Nav({
       {link("standings", "Standings")}
       {link("usage", "Usage")}
       {link("bracket", "Bracket stage")}
-      <Link href="/events" className="all-events">
-        All events
-      </Link>
     </nav>
   );
 }
