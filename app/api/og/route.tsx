@@ -215,7 +215,9 @@ export async function GET(req: Request) {
             <div style={{ display: "flex", fontSize: 30, color: PAPER, lineHeight: 1.35 }}>
               {player.hasTeam
                 ? player.team.map((m) => m.name).join("  ·  ")
-                : "Team list not public"}
+                : player.teamPending
+                  ? "Team list not yet released"
+                  : "Team list not public"}
             </div>
           </div>
         ) : (

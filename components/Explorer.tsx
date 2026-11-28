@@ -4,9 +4,11 @@ import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } fro
 import type { Player } from "@/lib/pokedata";
 import type { EventMeta } from "./shared";
 import { eliminate } from "@/lib/elimination";
+import { roundMatchup, type BracketNode } from "@/lib/bracket";
 import { splitName } from "@/lib/pokedata";
 import { buildSearchIndex, countryName, searchPlayers } from "@/lib/search";
 import { useEvent } from "./EventShell";
+import MatchModal from "./MatchModal";
 import {
   Collapse,
   MonArt,
@@ -67,6 +69,52 @@ export default function Explorer({ initialPlayer }: { initialPlayer?: string }) 
    *  takes to shrink, the one that has just been closed. */
   const shownRow = useLingering(openRow);
 
+  const byName = useMemo(
+    () => new Map((players ?? []).map((p) => [p.name, p])),
+    [players],
+  );
+
+  // The match popup, same idiom as BracketBoard's own open-node state: keyed
+  // by id rather than holding the node itself, so a live match still polling
+  // in the background re-finds the same match on every poll and the result
+  // flows straight through to an open popup. `key` can't collide with the
+  // delimiter — no pokedata name has ever carried "@@".
+  const [openMatchId, setOpenMatchId] = useOpenRow(`${tid}-${division}`);
+  const openMatch = useCallback(
+    (key: string, round: number) => setOpenMatchId(`${key}@@${round}`),
+    [setOpenMatchId],
+  );
+  const openMatchNode = useMemo<BracketNode | null>(() => {
+    if (!openMatchId || !players) return null;
+    const at = openMatchId.lastIndexOf("@@");
+    const key = openMatchId.slice(0, at);
+    const round = Number(openMatchId.slice(at + 2));
+    const player = players.find((pl) => pl.key === key);
+    const m = player?.matches.find((mm) => mm.round === round);
+    return player && m ? roundMatchup(player, m, byName, meta.rounds) : null;
+  }, [openMatchId, players, byName, meta.rounds]);
+  const closeMatch = useCallback(() => {
+    const id = openMatchId;
+    setOpenMatchId(null);
+    // Put focus back on the name that opened this, the same as a closed
+    // bracket card does — see BracketBoard's closeMatch.
+    if (id) {
+      requestAnimationFrame(() =>
+        document.getElementById(`match-${encodeURIComponent(id)}`)?.focus(),
+      );
+    }
+  }, [openMatchId, setOpenMatchId]);
+  /** "Top 8" past the cut; "Swiss" for everything before it — the specific
+   *  round number is already in the popup's own meta line, so this never
+   *  has to repeat it. */
+  const matchStage = useCallback(
+    (round: number) => {
+      if (meta.rounds === null || round <= meta.rounds) return "Swiss";
+      return stageOf(round, meta.rounds, meta.cutSize)?.name ?? `Round ${round}`;
+    },
+    [meta.rounds, meta.cutSize],
+  );
+
   // Folded once per fetch, not once per keystroke.
   const index = useMemo(() => buildSearchIndex(players ?? []), [players]);
 
@@ -107,11 +155,6 @@ export default function Explorer({ initialPlayer }: { initialPlayer?: string }) 
       if (i >= limit) setLimit(i + CHUNK);
     },
     [rows, limit],
-  );
-
-  const byName = useMemo(
-    () => new Map((players ?? []).map((p) => [p.name, p])),
-    [players],
   );
 
   /* Starred players with no row in this event. They're listed under the table,
@@ -230,6 +273,7 @@ export default function Explorer({ initialPlayer }: { initialPlayer?: string }) 
               onOpen={setOpenRow}
               onToggleFave={toggleFave}
               onJump={jumpTo}
+              onOpenMatch={openMatch}
             />
           </Fragment>
         );
@@ -279,6 +323,14 @@ export default function Explorer({ initialPlayer }: { initialPlayer?: string }) 
           {favesOnly && " among your favourites"}.
         </div>
       )}
+
+      {openMatchNode && (
+        <MatchModal
+          node={openMatchNode}
+          stage={matchStage(openMatchNode.round)}
+          onClose={closeMatch}
+        />
+      )}
     </div>
   );
 }
@@ -302,6 +354,7 @@ const StandingsRow = memo(function StandingsRow({
   onOpen,
   onToggleFave,
   onJump,
+  onOpenMatch,
 }: {
   p: Player;
   slots: Set<number>;
@@ -316,6 +369,7 @@ const StandingsRow = memo(function StandingsRow({
   onOpen: (key: string | null) => void;
   onToggleFave: (name: string) => void;
   onJump: (name: string) => void;
+  onOpenMatch: (key: string, round: number) => void;
 }) {
   const top = p.placing <= CUT;
   const lead = p.placing === 1;
@@ -410,24 +464,52 @@ const StandingsRow = memo(function StandingsRow({
                     >
                       {m.result}
                     </span>
-                    {m.opponent ? (
-                      byName.has(m.opponent) ? (
-                        <button className="o link" onClick={() => onJump(m.opponent!)}>
-                          {m.opponent}
-                        </button>
+                    <span className="o">
+                      {m.opponent ? (
+                        <>
+                          {/* Opens the same popup a bracket card does —
+                              both sides' teams, win/loss state, still-
+                              playing dot. Works even for an opponent
+                              pokedata names but has no row for: the
+                              popup already has a message for that. */}
+                          <button
+                            id={`match-${encodeURIComponent(`${p.key}@@${m.round}`)}`}
+                            className="oname"
+                            onClick={() => onOpenMatch(p.key, m.round)}
+                          >
+                            {m.opponent}
+                          </button>
+                          {byName.has(m.opponent) && (
+                            <button
+                              className="jump"
+                              onClick={() => onJump(m.opponent!)}
+                              aria-label={`Jump to ${m.opponent}'s row`}
+                              title={`Jump to ${m.opponent}'s row`}
+                            >
+                              <svg viewBox="0 0 20 20" width="13" height="13" aria-hidden="true">
+                                <path
+                                  d="M7 4l6 6-6 6"
+                                  fill="none"
+                                  stroke="currentColor"
+                                  strokeWidth="1.8"
+                                  strokeLinecap="round"
+                                  strokeLinejoin="round"
+                                />
+                              </svg>
+                            </button>
+                          )}
+                        </>
                       ) : (
-                        <span className="o">{m.opponent}</span>
-                      )
-                    ) : (
-                      <span className="o">bye</span>
-                    )}
+                        "bye"
+                      )}
+                    </span>
                     <span className="tbl">{m.table ? `table ${m.table}` : ""}</span>
                   </div>
                 ))}
               </div>
             </div>
             <div>
-              <h3>{p.hasTeam ? "Team" : "Team list not public"}</h3>
+              <h3>{p.hasTeam ? "Team" : p.teamPending ? "Team list not yet released" : "Team list not public"}</h3>
               {p.hasTeam && (
                 <div className="mons">
                   {p.team.map((m, k) => (

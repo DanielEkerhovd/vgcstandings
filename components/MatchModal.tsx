@@ -66,7 +66,7 @@ function Player({
         </>
       ) : (
         <>
-          <h3>{p.hasTeam ? "Team" : "Team list not public"}</h3>
+          <h3>{p.hasTeam ? "Team" : p.teamPending ? "Team list not yet released" : "Team list not public"}</h3>
           {p.hasTeam && (
             <div className="mons">
               {p.team.map((m, k) => (

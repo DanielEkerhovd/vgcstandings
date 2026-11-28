@@ -1,4 +1,4 @@
-import { indexByName, type MatchResult, type Player } from "./pokedata";
+import { indexByName, type Match, type MatchResult, type Player } from "./pokedata";
 
 /* ------------------------------------------------------------------ *
  * Top cut, reconstructed.
@@ -205,6 +205,40 @@ export function cutRounds(
 const flip = (r: MatchResult | null): MatchResult | null =>
   r === "W" ? "L" : r === "L" ? "W" : r;
 
+/** Swiss-only record, so the seeding behind a bracket (or the Swiss record
+ *  quoted in a round's own match popup) stays readable once cut wins start
+ *  landing in `record`. */
+function swissRecord(p: Player | null, swissRounds: number | null): Record3 | null {
+  if (!p || swissRounds === null) return null;
+  const rec = { wins: 0, losses: 0, ties: 0 };
+  for (const m of p.matches) {
+    if (m.round > swissRounds) continue;
+    if (m.result === "W") rec.wins++;
+    else if (m.result === "L") rec.losses++;
+    else if (m.result === "T") rec.ties++;
+  }
+  return rec;
+}
+
+function side(
+  p: Player | null,
+  name: string,
+  result: MatchResult | null,
+  swissRounds: number | null,
+): BracketSide {
+  return {
+    name,
+    display: p?.display ?? name.replace(COUNTRY, ""),
+    country: p?.country ?? name.match(COUNTRY)?.[1]?.toUpperCase() ?? null,
+    placing: p?.placing ?? null,
+    record: p ? { wins: p.wins, losses: p.losses, ties: p.ties } : null,
+    swiss: swissRecord(p, swissRounds),
+    result,
+    player: p,
+    tbd: false,
+  };
+}
+
 /** Byes sort last; everything else by table, low tables being the feature
  *  ones. Never by `placing` — that churns between polls and would make the
  *  cards jump around under the reader. */
@@ -235,36 +269,6 @@ export function buildBracket(
   const byName = indexByName(players);
   const sizes = roundSizes(players);
 
-  /** Swiss-only record, so the seeding behind the bracket stays readable
-   *  once cut wins start landing in `record`. */
-  const swissRecord = (p: Player | null): Record3 | null => {
-    if (!p || swissRounds === null) return null;
-    const rec = { wins: 0, losses: 0, ties: 0 };
-    for (const m of p.matches) {
-      if (m.round > swissRounds) continue;
-      if (m.result === "W") rec.wins++;
-      else if (m.result === "L") rec.losses++;
-      else if (m.result === "T") rec.ties++;
-    }
-    return rec;
-  };
-
-  const side = (
-    p: Player | null,
-    name: string,
-    result: MatchResult | null,
-  ): BracketSide => ({
-    name,
-    display: p?.display ?? name.replace(COUNTRY, ""),
-    country: p?.country ?? name.match(COUNTRY)?.[1]?.toUpperCase() ?? null,
-    placing: p?.placing ?? null,
-    record: p ? { wins: p.wins, losses: p.losses, ties: p.ties } : null,
-    swiss: swissRecord(p),
-    result,
-    player: p,
-    tbd: false,
-  });
-
   /* 1. Build the nodes, one pass per cut round. Pairing is by opponent
    *    name, not by table: every bye carries table 0, so grouping on the
    *    table number would fuse all of a round's byes into one node. */
@@ -282,7 +286,7 @@ export function buildBracket(
       if (m.opponent === null) {
         used.add(p.name);
         nodes.push(
-          makeNode(round, depth, "bye", [side(p, p.name, "W")], 0),
+          makeNode(round, depth, "bye", [side(p, p.name, "W", swissRounds)], 0),
         );
         continue;
       }
@@ -295,8 +299,8 @@ export function buildBracket(
       const opp = byName.get(m.opponent) ?? null;
       nodes.push(
         makeNode(round, depth, "match", [
-          side(p, p.name, m.result),
-          side(opp, m.opponent, flip(m.result)),
+          side(p, p.name, m.result, swissRounds),
+          side(opp, m.opponent, flip(m.result), swissRounds),
         ], m.table),
       );
     }
@@ -492,6 +496,33 @@ export function buildBracket(
     liveCount: all.filter((n) => n.live).length,
     projectedRounds: ahead.length,
   };
+}
+
+/**
+ * One player's match, in the same BracketSide/BracketNode shape `MatchModal`
+ * already knows how to render — so a Swiss round and a cut round open the
+ * identical popup. Standalone because the standings' Rounds list has no
+ * bracket tree to walk, just the one match `m` belongs to.
+ */
+export function roundMatchup(
+  p: Player,
+  m: Match,
+  byName: Map<string, Player>,
+  swissRounds: number | null,
+): BracketNode {
+  if (m.opponent === null) {
+    return makeNode(m.round, 0, "bye", [side(p, p.name, "W", swissRounds)], 0);
+  }
+  return makeNode(
+    m.round,
+    0,
+    "match",
+    [
+      side(p, p.name, m.result, swissRounds),
+      side(byName.get(m.opponent) ?? null, m.opponent, flip(m.result), swissRounds),
+    ],
+    m.table,
+  );
 }
 
 function makeNode(

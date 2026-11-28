@@ -670,8 +670,21 @@ button { cursor: pointer; }
 .rd .v.T { background: var(--star); color: var(--on-lead); }
 /* A cut table still out — .v.live, styled with the bracket's, so one match
    looks the same in the two places the page draws it. */
-.rd .o { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rd .o.link { background: none; border: 0; padding: 0; text-align: left; text-decoration: underline; text-underline-offset: 2px; }
+.rd .o { display: flex; align-items: center; gap: .3rem; min-width: 0; }
+.rd .o .oname {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
+  background: none; border: 0; padding: 0; text-align: left;
+  text-decoration: underline; text-underline-offset: 2px;
+}
+/* The jump-to-row arrow. Separate from the name above it because the name
+   now opens the match popup — this is the one piece of the old click
+   behaviour that still has to scroll the table instead. */
+.rd .o .jump {
+  flex: none; display: grid; place-items: center;
+  width: 1rem; height: 1rem; padding: 0; border: 0; background: none;
+  color: var(--muted);
+}
+.rd .o .jump:hover, .rd .o .jump:focus-visible { color: var(--ink); }
 .rd .tbl { font-family: var(--mono); font-size: .62rem; color: var(--muted); }
 
 .mons { display: grid; grid-template-columns: repeat(auto-fill,minmax(184px,1fr)); gap: .5rem; }

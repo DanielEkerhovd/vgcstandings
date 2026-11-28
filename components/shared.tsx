@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from "react";
 import {
+  isV2,
   normalize,
   type Mon,
   type Player,
@@ -623,9 +624,12 @@ export function useStandings(
             `/api/standings/${tid}/${division}${toolsOn() ? "?tools=1" : ""}`,
           );
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          const raw: RawPlayer[] = await res.json();
+          const payload = await res.json();
           if (!alive || keyRef.current !== `${tid}/${division}`) return;
-          const rows = normalize(raw);
+          // The route normalizes v2 server-side (it has to, to merge in the
+          // separate roster file) and hands back Player[] directly; v1 and
+          // fixtures still arrive as raw RawPlayer[] for this to normalize.
+          const rows = isV2(tid) ? (payload as Player[]) : normalize(payload as RawPlayer[]);
           setPlayers(rows);
 
           const num = (h: string) => {
@@ -683,7 +687,7 @@ export function useStandings(
             rounds && inCut >= 2 ? rounds + Math.ceil(Math.log2(inCut)) : null;
           const settled =
             round !== null &&
-            !raw.some((p) => p.rounds?.[round] && !p.rounds[round].result);
+            !rows.some((p) => p.matches.some((m) => m.round === round && m.result === null));
           const bracketDone =
             finalRound !== null &&
             round !== null &&

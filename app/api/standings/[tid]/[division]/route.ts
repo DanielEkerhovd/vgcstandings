@@ -1,6 +1,18 @@
 import { NextRequest } from "next/server";
-import { UA, type RawPlayer } from "@/lib/pokedata";
-import { fetchStandingsFile } from "@/lib/upstream";
+import {
+  DIVISIONS_V1,
+  UA,
+  deriveRoundMeta,
+  isV2,
+  normalize,
+  normalizeV2,
+  urlsFor,
+  type Division,
+  type RawPlayer,
+  type RawRosterEntryV2,
+  type RawStandingsFileV2,
+} from "@/lib/pokedata";
+import { fetchOptionalFile, fetchStandingsFile } from "@/lib/upstream";
 import { fixtureFor } from "@/lib/fixtures";
 import sample from "@/data/worlds-2026-masters-sample.json";
 
@@ -16,13 +28,6 @@ const FIXTURE_ROWS: Record<string, () => Promise<{ default: unknown }>> = {
   "9000002": () => import("@/data/fixtures/9000002.json"),
   "9000003": () => import("@/data/fixtures/9000003.json"),
 };
-
-const DIVISIONS = {
-  juniors: "Juniors",
-  seniors: "Seniors",
-  masters: "Masters",
-} as const;
-type Division = keyof typeof DIVISIONS;
 
 /**
  * The JSON has no tournament-level context — no round number, no player count.
@@ -69,7 +74,7 @@ export async function GET(
 ) {
   const { tid, division } = await params;
 
-  if (!/^\d{7}$/.test(tid) || !(division in DIVISIONS)) {
+  if (!/^\d{1,9}$/.test(tid) || !(division in DIVISIONS_V1)) {
     return Response.json({ error: "bad tid or division" }, { status: 400 });
   }
 
@@ -103,18 +108,46 @@ export async function GET(
     });
   }
 
-  const tree =
-    req.nextUrl.searchParams.get("game") === "tcg" ? "standings" : "standingsVGC";
-
-  // Note the capitalised division in the filename: 0000191_Masters.json
-  const file = `${tid}_${DIVISIONS[division as Division]}.json`;
-  const url = `https://www.pokedata.ovh/${tree}/${tid}/${division}/${file}`;
+  const div = division as Division;
 
   try {
+    if (isV2(tid)) {
+      const urls = urlsFor(tid, div);
+
+      // Same 30s-per-URL collapsing cache as the standings file. The roster
+      // genuinely doesn't exist yet for a live event — that's a normal 404,
+      // not upstream flakiness, which is exactly what fetchOptionalFile is for.
+      const [standingsFile, rosterFile] = await Promise.all([
+        fetchStandingsFile(urls.standingsUrl),
+        fetchOptionalFile(urls.rosterUrl!), // always set for a v2 tid
+      ]);
+
+      const parsed = JSON.parse(standingsFile.text) as RawStandingsFileV2;
+      const roster = rosterFile ? (JSON.parse(rosterFile.text) as RawRosterEntryV2[]) : null;
+      const rows = normalizeV2(parsed, roster, div);
+      // Nothing to scrape for this backend — round/playing come straight out
+      // of the same file already fetched for standings.
+      const { round, playing } = deriveRoundMeta(rows);
+
+      return Response.json(rows, {
+        headers: {
+          "cache-control": "public, s-maxage=30, stale-while-revalidate=120",
+          "x-source": "live",
+          "x-upstream-modified": standingsFile.lastModified,
+          "x-round": String(round),
+          "x-playing": String(playing),
+        },
+      });
+    }
+
+    const tree =
+      req.nextUrl.searchParams.get("game") === "tcg" ? "standings" : "standingsVGC";
+    const { standingsUrl } = urlsFor(tid, div, tree);
+
     // One upstream request per 30s no matter how many browsers are open.
     // Their file only changes about once a minute; polling faster is waste.
     // Not `next: { revalidate }` — lib/upstream.ts says why.
-    const upstream = await fetchStandingsFile(url);
+    const upstream = await fetchStandingsFile(standingsUrl);
 
     const meta = await fetchMeta(tree, tid, division);
 
@@ -130,8 +163,12 @@ export async function GET(
     });
   } catch {
     // Offline, blocked, or the event doesn't exist: fall back to the bundled
-    // snapshot so the demo always renders something real.
-    return Response.json(sample as unknown as RawPlayer[], {
+    // snapshot so the demo always renders something real. A v2 tid still has
+    // to get back the Player[] shape its client branch expects.
+    const rows = isV2(tid)
+      ? normalize(sample as unknown as RawPlayer[])
+      : (sample as unknown as RawPlayer[]);
+    return Response.json(rows, {
       headers: {
         "cache-control": "no-store",
         "x-source": "sample",

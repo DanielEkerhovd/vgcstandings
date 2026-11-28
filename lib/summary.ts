@@ -1,6 +1,19 @@
-import { UA, listEvents, normalize, type Player, type RawPlayer } from "./pokedata";
+import {
+  UA,
+  deriveRoundMeta,
+  isV2,
+  listEvents,
+  normalize,
+  normalizeV2,
+  urlsFor,
+  type Division,
+  type Player,
+  type RawPlayer,
+  type RawRosterEntryV2,
+  type RawStandingsFileV2,
+} from "./pokedata";
 import { eventSlug, prettyName, tierOf, toCircuit, type CircuitEvent, type Tier } from "./events";
-import { fetchStandingsFile } from "./upstream";
+import { fetchOptionalFile, fetchStandingsFile } from "./upstream";
 
 /**
  * A server-side read of one event, for the things that have to be true before
@@ -13,8 +26,7 @@ import { fetchStandingsFile } from "./upstream";
  * inside it.
  */
 
-const DIVISIONS = { juniors: "Juniors", seniors: "Seniors", masters: "Masters" } as const;
-export type Division = keyof typeof DIVISIONS;
+export type { Division };
 
 export const asDiv = (v?: string | null): Division =>
   v === "juniors" || v === "seniors" ? v : "masters";
@@ -35,10 +47,12 @@ export interface EventSnapshot {
   standings: Player[];
 }
 
-/** The header line off the standings page. Same scrape as the proxy's. */
-async function meta(tid: string, division: string) {
+/** The header line off the standings page. Same scrape as the proxy's.
+ *  v1 only — standings2 has nothing to scrape, see deriveRoundMeta(). */
+async function meta(tid: string, division: Division) {
   try {
-    const res = await fetch(`https://www.pokedata.ovh/standingsVGC/${tid}/${division}/`, {
+    const metaUrl = urlsFor(tid, division).metaUrl!;
+    const res = await fetch(metaUrl, {
       headers: { "user-agent": UA },
       next: { revalidate: 30 },
       // Rendering waits on this. One person's server having a bad afternoon
@@ -83,16 +97,54 @@ export async function eventSnapshot(
   const rows = opts.rows ?? true;
   const division = asDiv(rawDivision);
   const tid = rawTid ?? (await listEvents())[0]?.tid;
-  if (!tid || !/^\d{7}$/.test(tid)) return null;
+  if (!tid || !/^\d{1,9}$/.test(tid)) return null;
 
-  const file = `${tid}_${DIVISIONS[division]}.json`;
-  const url = `https://www.pokedata.ovh/standingsVGC/${tid}/${division}/${file}`;
+  const urls = urlsFor(tid, division);
 
   try {
+    if (isV2(tid)) {
+      const [standingsFile, rosterFile, events] = await Promise.all([
+        // Fetched even for the light snapshot: standings2 has no separate
+        // header line, so round/playing come out of this same file.
+        fetchStandingsFile(urls.standingsUrl, 4000),
+        rows ? fetchOptionalFile(urls.rosterUrl!, 4000) : Promise.resolve(null),
+        listEvents(),
+      ]);
+
+      const parsed = JSON.parse(standingsFile.text) as RawStandingsFileV2;
+      const roster = rosterFile ? (JSON.parse(rosterFile.text) as RawRosterEntryV2[]) : null;
+      const allPlayers = normalizeV2(parsed, roster, division);
+      const { round, playing } = deriveRoundMeta(allPlayers);
+      const standings = rows ? allPlayers.sort((a, b) => a.placing - b.placing) : [];
+      if (rows && standings.length === 0) return null;
+
+      const event = events.find((e) => e.tid === tid);
+
+      return {
+        tid,
+        division,
+        label: event ? prettyName(event.name) : "VGC event",
+        tier: tierOf(event?.name ?? ""),
+        dates: event?.dates ?? null,
+        players: allPlayers.length,
+        round,
+        // standings2 doesn't announce a total rounds count the way the old
+        // header line did — see CLAUDE.md's note on day1/day2/top. Without
+        // it, `finished` below has to stay conservative rather than guess.
+        rounds: null,
+        playing,
+        // Never claim "won" without being sure: this card gets cached by
+        // Facebook/Discord for days (see the file header), so a false
+        // "finished" here is worse than a late-arriving true one.
+        finished: false,
+        standings,
+      };
+    }
+
     const [file, events, line] = await Promise.all([
       // Same in-memory copy the proxy route serves, so the HTML and the first
       // client refresh agree. Not Next's fetch cache — lib/upstream.ts says why.
-      rows ? fetchStandingsFile(url, 4000) : Promise.resolve(null),
+      rows ? fetchStandingsFile(urls.standingsUrl, 4000) : Promise.resolve(null),
       listEvents(),
       meta(tid, division),
     ]);
@@ -157,7 +209,7 @@ export function ordinal(n: number) {
 /* ------------------------------------------------------------------ *
  * Slugs
  *
- * Pokédata has no slugs, only 7-digit ids, so the mapping is built from the
+ * Pokédata has no slugs, only numeric ids, so the mapping is built from the
  * catalogue on every request — a cached fetch that the event picker already
  * makes anyway. Unknown slug means the event fell off the index or the URL was
  * invented, and both should 404 rather than quietly show the newest event.
