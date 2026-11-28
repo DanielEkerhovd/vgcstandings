@@ -27,8 +27,9 @@ const MONTH = (iso: string) =>
 /**
  * Replaces the tournament dropdown. Collapsed it's a single line — the event
  * you're looking at. Opened it's the season as a timeline: what's coming next,
- * a marker for today, then everything already played oldest first, ending on
- * the most recent result right at the bottom.
+ * a marker for today, then everything already played, most recent first. It
+ * opens scrolled to that marker, not to the top of the list — the current
+ * tournament is what you came here for, and the future is a scroll up away.
  *
  * Upcoming events are shown but not selectable: they have no standings yet,
  * and hiding them would lose the thing a timeline is for.
@@ -57,6 +58,7 @@ export default function EventPicker({
    *  same state, and there's no all-lit default to explain. */
   const [tiers, setTiers] = useState<ReadonlySet<Tier>>(() => new Set());
   const wrap = useRef<HTMLDivElement>(null);
+  const nowRef = useRef<HTMLDivElement>(null);
 
   const current = circuit.find((e) => e.tid === tid);
   const filtering = q.trim() !== "" || tiers.size > 0;
@@ -79,7 +81,7 @@ export default function EventPicker({
       .sort((a, b) => a.start.localeCompare(b.start));
     const dn = hits
       .filter((e) => e.status === "done")
-      .sort((a, b) => a.start.localeCompare(b.start));
+      .sort((a, b) => b.start.localeCompare(a.start));
     return { upcoming: up, done: dn };
   }, [circuit, q, tiers]);
 
@@ -113,6 +115,17 @@ export default function EventPicker({
       document.removeEventListener("mousedown", onDown);
       document.removeEventListener("keydown", onKey);
     };
+  }, [open]);
+
+  // Opens on the current tournament, not the top of the season: the panel's
+  // scroller starts under "Coming up", with Today's line as the first thing
+  // in view, so the future is a scroll up away rather than the default.
+  useEffect(() => {
+    if (!open) return;
+    const id = requestAnimationFrame(() => {
+      nowRef.current?.scrollIntoView({ block: "start" });
+    });
+    return () => cancelAnimationFrame(id);
   }, [open]);
 
   const rows = (list: CircuitEvent[]) => {
@@ -228,7 +241,7 @@ export default function EventPicker({
                     filter matching only upcoming events can produce exactly
                     that. Unfiltered, `done` is never empty. */}
                 {done.length > 0 && (
-                  <div className="nowline">
+                  <div className="nowline" ref={nowRef}>
                     <span>Today</span>
                   </div>
                 )}
